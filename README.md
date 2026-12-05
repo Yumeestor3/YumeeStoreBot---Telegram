@@ -1,11 +1,26 @@
-<div align="center">
+# YueStBot / YuStoreBot
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+Pastel pink & pastel blue Telegram Digital Store Bot (Node.js + Telegraf + SQLite) with interactive Web Bot Preview, `@yumee_yue` Admin Console, QRIS checkout, automated digital delivery, VIP subscriptions, isolated Clone Bot instances, group moderation, and scheduled product broadcasts.
 
-  <h1>Built with AI Studio</h2>
+## Cloud Hosting (Railway / Render / VPS / Docker)
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+1. **Push this repository to GitHub**.
+2. **Create a Web Service** connected to your GitHub repo:
+   - **Build Command**: `npm install && npm run build`
+   - **Start Command**: `npm start`
+   - **Persistent Disk / Volume**: Mount `/app/data` so your SQLite database (`yuestbot.db` and `clones/*.db`) stays permanent across redeploys.
+3. **Set Environment Variables** (only `BOT_TOKEN` is required as a secret):
+   - `BOT_TOKEN` — Token from `@BotFather`
+   - `BOT_USERNAME` — e.g. `YueStBot`
+   - `ADMIN_USERNAME` — `yumee_yue`
+   - `ADMIN_TELEGRAM_ID` — Numeric Telegram user ID for `@yumee_yue` (optional)
+   - `PORT` — `3000` (or provider-assigned port)
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+Admin Dashboard password is set once on first visit to **Admin Console** and stored permanently in SQLite. Clone Bot token encryption is handled automatically via server-side cryptography using `BOT_TOKEN`.
 
-</div>
+## Docker
+
+```bash
+docker build -t yuestbot .
+docker run -d -p 3000:3000 -v yuest_data:/app/data --env-file .env yuestbot
+```

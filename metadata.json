@@ -1,0 +1,6 @@
+{
+  "name": "YueStBot — YuStoreBot Digital Store & Bot Console",
+  "description": "Pastel pink & blue Telegram Digital Store bot (Telegraf + SQLite) with QRIS payments, VIP subscriptions, isolated Clone Bots, group moderation, auto-broadcasts, and Admin Dashboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
