@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ImagePlus,
   RotateCcw,
   Send,
   ShieldAlert,
@@ -21,7 +22,7 @@ export interface BotView {
   caption: string;
   buttons: InlineButton[][];
   toast?: string;
-  awaitingInput?: 'clone_token' | 'payment_note' | null;
+  awaitingInput?: 'clone_token' | 'payment_note' | 'admin_text' | 'photo_or_url' | null;
 }
 
 interface ChatMessage {
@@ -102,16 +103,19 @@ export const BotSimulator: React.FC<BotSimulatorProps> = ({ overview, onRefreshO
     showToast(view.toast);
   };
 
-  const startBot = async (cloneOverride?: string) => {
+  const startBot = async (
+    cloneOverride?: string,
+    actorOverride?: { id: string; username: string; name: string }
+  ) => {
     setBusy(true);
     try {
       const res = await fetch('/api/bot/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          telegramId: actorId,
-          username: actorUsername,
-          fullName: actorName,
+          telegramId: actorOverride?.id ?? actorId,
+          username: actorOverride?.username ?? actorUsername,
+          fullName: actorOverride?.name ?? actorName,
           cloneId: cloneOverride !== undefined ? cloneOverride : selectedCloneId,
         }),
       });
@@ -123,6 +127,36 @@ export const BotSimulator: React.FC<BotSimulatorProps> = ({ overview, onRefreshO
     } finally {
       setBusy(false);
     }
+  };
+
+  const handlePhotoUploadInChat = (file: File | undefined) => {
+    if (!file || busy) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      if (typeof reader.result !== 'string') return;
+      setBusy(true);
+      try {
+        const res = await fetch('/api/bot/photo', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            telegramId: actorId,
+            username: actorUsername,
+            fullName: actorName,
+            imageUrl: reader.result,
+            cloneId: selectedCloneId,
+          }),
+        });
+        const data = await res.json();
+        if (data.view) {
+          appendBotView(data.view);
+          onRefreshOverview();
+        }
+      } finally {
+        setBusy(false);
+      }
+    };
+    reader.readAsDataURL(file);
   };
 
   useEffect(() => {
@@ -350,7 +384,7 @@ export const BotSimulator: React.FC<BotSimulatorProps> = ({ overview, onRefreshO
                         src={msg.imageUrl}
                         alt="Bot page visual"
                         className={`w-full object-cover ${
-                          msg.imageUrl.startsWith('data:image/')
+                          msg.imageUrl.startsWith('data:image/png')
                             ? 'max-h-60 object-contain p-3 bg-white'
                             : 'h-44'
                         }`}
@@ -393,7 +427,7 @@ export const BotSimulator: React.FC<BotSimulatorProps> = ({ overview, onRefreshO
             <div ref={chatEndRef} />
           </div>
 
-          {/* Text Input (mainly for BotFather Clone Token or /start) */}
+          {/* Text / Photo Input */}
           <form
             onSubmit={handleSendText}
             className="p-3 bg-white border-t border-[#EDE0E7] flex items-center gap-2"
@@ -404,11 +438,27 @@ export const BotSimulator: React.FC<BotSimulatorProps> = ({ overview, onRefreshO
               onChange={(e) => setTextInput(e.target.value)}
               placeholder={
                 awaitingInput === 'clone_token'
-                  ? 'Paste @BotFather token (e.g. 123456789:ABCdef...)'
-                  : 'All navigation uses buttons above · or type /start'
+                  ? 'Tempel token @BotFather (123456:ABC...)'
+                  : awaitingInput === 'photo_or_url'
+                    ? 'Tempel URL gambar/GIF atau klik Kirim Foto/GIF di kanan...'
+                    : awaitingInput === 'admin_text'
+                      ? 'Ketik nilai baru lalu tekan Send...'
+                      : 'Navigasi pakai tombol · atau ketik /start /admin'
               }
               className="flex-1 text-xs px-3.5 py-2.5 rounded-xl border border-[#E5D5DF] bg-[#FDF9FB] text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#E485A7]"
             />
+            {awaitingInput === 'photo_or_url' && (
+              <label className="h-9 px-3 rounded-xl bg-[#EEF6FD] hover:bg-[#DCEBFA] text-[#376391] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0">
+                <ImagePlus className="w-3.5 h-3.5" />
+                <span>Foto / GIF</span>
+                <input
+                  type="file"
+                  accept="image/*,image/gif,.gif,video/mp4"
+                  className="hidden"
+                  onChange={(e) => handlePhotoUploadInChat(e.target.files?.[0])}
+                />
+              </label>
+            )}
             <button
               type="submit"
               disabled={busy || !textInput.trim()}
@@ -420,23 +470,58 @@ export const BotSimulator: React.FC<BotSimulatorProps> = ({ overview, onRefreshO
             </button>
           </form>
 
-          {/* Group Moderation & Buyer Persona Simulator Bar */}
+          {/* Group Moderation & Buyer/Admin Persona Simulator Bar */}
           <div className="px-4 py-3 bg-[#F9F4F7] border-t border-[#EDE0E7] flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs text-slate-600">
-              <span className="font-medium">Tester:</span>
+            <div className="flex items-center gap-1.5 text-xs text-slate-600">
+              <div className="flex items-center rounded-lg border border-[#E5D5DF] bg-white p-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActorId('77001122');
+                    setActorUsername('pastel_guest');
+                    setActorName('Ayu Lestari');
+                    startBot(undefined, {
+                      id: '77001122',
+                      username: 'pastel_guest',
+                      name: 'Ayu Lestari',
+                    });
+                  }}
+                  className={`px-2 py-1 text-[11px] font-medium rounded-md transition-colors ${
+                    actorUsername !== (overview?.adminUsername || 'yumee_yue')
+                      ? 'bg-[#EEF6FD] text-[#376391]'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Pembeli
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const adm = overview?.adminUsername || 'yumee_yue';
+                    setActorId('99000111');
+                    setActorUsername(adm);
+                    setActorName('Yumee Admin');
+                    startBot(undefined, {
+                      id: '99000111',
+                      username: adm,
+                      name: 'Yumee Admin',
+                    });
+                  }}
+                  className={`px-2 py-1 text-[11px] font-medium rounded-md transition-colors ${
+                    actorUsername === (overview?.adminUsername || 'yumee_yue')
+                      ? 'bg-[#FDF1F6] text-[#B84D74]'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Admin (@{overview?.adminUsername || 'yumee_yue'})
+                </button>
+              </div>
               <input
                 type="text"
                 value={actorUsername}
                 onChange={(e) => setActorUsername(e.target.value.replace(/^@/, ''))}
                 aria-label="Test Telegram Username"
-                className="w-28 px-2 py-1 rounded-md border border-[#E5D5DF] bg-white text-xs font-mono text-slate-800"
-              />
-              <input
-                type="text"
-                value={actorId}
-                onChange={(e) => setActorId(e.target.value)}
-                aria-label="Test Telegram ID"
-                className="w-24 px-2 py-1 rounded-md border border-[#E5D5DF] bg-white text-xs font-mono text-slate-800 tabular-nums"
+                className="w-24 px-2 py-1 rounded-md border border-[#E5D5DF] bg-white text-xs font-mono text-slate-800"
               />
             </div>
 

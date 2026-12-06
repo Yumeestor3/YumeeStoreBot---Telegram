@@ -1,5 +1,11 @@
 import { DEFAULT_IMAGES, StoreDatabase } from '../db/database.ts';
 import { encryptBotToken, maskBotToken } from '../utils/crypto.ts';
+import {
+  AwaitingInputType,
+  handleAdminMediaOrText,
+  handleAdminPanelCallback,
+  renderAdminPanel,
+} from './adminBotHandlers.ts';
 import { formatRupiah, I18N, Lang } from './i18n.ts';
 import { generateQrisDataUrl } from './qris.ts';
 
@@ -29,7 +35,7 @@ export interface BotView {
   caption: string;
   buttons: InlineButton[][];
   toast?: string;
-  awaitingInput?: 'clone_token' | 'payment_note' | null;
+  awaitingInput?: AwaitingInputType;
   notifications?: BotNotification[];
 }
 
@@ -90,6 +96,9 @@ export class BotEngine {
         ...(this.isCloneInstance ? [] : [{ text: t.btnClone, callback_data: 'menu:clone' }]),
       ],
       [{ text: t.btnContact, callback_data: 'menu:contact' }],
+      ...(this.isAdminActor(actor)
+        ? [[{ text: '🛡️ Panel Admin (@yumee_yue)', callback_data: 'admin:panel' }]]
+        : []),
     ];
 
     return {
@@ -99,6 +108,14 @@ export class BotEngine {
       toast,
       awaitingInput: null,
     };
+  }
+
+  public async renderAdminMenu(actor: BotActor): Promise<BotView> {
+    this.db.upsertUser(actor.telegramId, actor.username, actor.fullName);
+    if (!this.isAdminActor(actor)) {
+      return this.renderMainMenu(actor, 'Akses khusus admin');
+    }
+    return renderAdminPanel(this.db);
   }
 
   public async handleCallback(actor: BotActor, data: string): Promise<BotView> {
@@ -695,8 +712,31 @@ export class BotEngine {
         };
       }
 
+      const panelView = handleAdminPanelCallback(this.db, actor, data);
+      if (panelView) {
+        return panelView;
+      }
+
       const [, action, idStr] = data.split(':');
       const targetId = Number(idStr);
+
+      if (action === 'disable_clone') {
+        const clone = this.db.updateCloneStatus(targetId, 'Disabled');
+        if (clone) {
+          const v = handleAdminPanelCallback(this.db, actor, 'admin:clones')!;
+          v.toast = `Clone ${clone.clone_code} dinonaktifkan`;
+          return v;
+        }
+      }
+
+      if (action === 'reject_clone') {
+        const clone = this.db.updateCloneStatus(targetId, 'Rejected');
+        if (clone) {
+          const v = handleAdminPanelCallback(this.db, actor, 'admin:clones')!;
+          v.toast = `Clone ${clone.clone_code} ditolak`;
+          return v;
+        }
+      }
 
       if (action === 'verify_order') {
         const result = this.db.verifyAndCompleteOrder(targetId);
@@ -710,7 +750,7 @@ export class BotEngine {
         return {
           imageUrl: this.db.getSetting('orders_image', DEFAULT_IMAGES.orders),
           caption: `✅ Pesanan ${order.order_code} telah diverifikasi & produk dikirim ke @${order.user_username || order.user_telegram_id}.`,
-          buttons: [[{ text: t.btnBackMenu, callback_data: 'menu:home' }]],
+          buttons: [[{ text: '⬅️ Panel Admin', callback_data: 'admin:orders' }]],
           toast: 'Order verified & delivered!',
           notifications: [
             {
@@ -735,7 +775,7 @@ export class BotEngine {
         return {
           imageUrl: this.db.getSetting('orders_image', DEFAULT_IMAGES.orders),
           caption: `❌ Pesanan ${order.order_code} ditolak.`,
-          buttons: [[{ text: t.btnBackMenu, callback_data: 'menu:home' }]],
+          buttons: [[{ text: '⬅️ Panel Admin', callback_data: 'admin:orders' }]],
           toast: 'Order rejected',
           notifications: [
             {
@@ -755,7 +795,7 @@ export class BotEngine {
         return {
           imageUrl: this.db.getSetting('vip_image', DEFAULT_IMAGES.vip),
           caption: `✅ Langganan ${sub.sub_code} diaktifkan hingga ${sub.expires_at?.slice(0, 10)}.`,
-          buttons: [[{ text: t.btnBackMenu, callback_data: 'menu:home' }]],
+          buttons: [[{ text: '⬅️ Panel Admin', callback_data: 'admin:subs' }]],
           toast: 'Subscription activated!',
           notifications: [
             {
@@ -775,7 +815,7 @@ export class BotEngine {
         return {
           imageUrl: this.db.getSetting('vip_image', DEFAULT_IMAGES.vip),
           caption: `❌ Langganan ${sub.sub_code} ditolak.`,
-          buttons: [[{ text: t.btnBackMenu, callback_data: 'menu:home' }]],
+          buttons: [[{ text: '⬅️ Panel Admin', callback_data: 'admin:subs' }]],
           toast: 'Subscription rejected',
         };
       }
@@ -848,6 +888,34 @@ export class BotEngine {
       };
     }
 
+    if (session.state.startsWith('admin_') && this.isAdminActor(actor)) {
+      const adminView = handleAdminMediaOrText(
+        this.db,
+        actor,
+        session.state,
+        session.payload,
+        text,
+        false
+      );
+      if (adminView) return adminView;
+    }
+
+    return null;
+  }
+
+  public async handlePhotoInput(actor: BotActor, imageUrl: string): Promise<BotView | null> {
+    this.db.upsertUser(actor.telegramId, actor.username, actor.fullName);
+    const session = this.db.getUserSession(actor.telegramId);
+    if (session.state.startsWith('admin_') && this.isAdminActor(actor)) {
+      return handleAdminMediaOrText(
+        this.db,
+        actor,
+        session.state,
+        session.payload,
+        imageUrl,
+        true
+      );
+    }
     return null;
   }
 }

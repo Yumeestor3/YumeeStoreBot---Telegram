@@ -24,9 +24,12 @@ export async function runBroadcastCycle(force = false) {
     return { executed: false, reason: 'No in-stock active products' };
   }
 
-  // Pick next product in rotation based on broadcast log count
+  // Pick configured product or next product in rotation based on broadcast log count
+  const pickedId = mainDb.getSetting('broadcast_product_id', 'auto');
   const logs = mainDb.listBroadcastLogs();
-  const product = products[logs.length % products.length];
+  const product =
+    (pickedId !== 'auto' ? products.find((p) => String(p.id) === pickedId) : undefined) ||
+    products[logs.length % products.length];
   await telegrafManager.sendBroadcast(mainDb, product);
   return { executed: true, productName: product.name_id };
 }

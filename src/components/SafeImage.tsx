@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Image as ImageIcon } from 'lucide-react';
 
 interface SafeImageProps {
@@ -7,8 +7,19 @@ interface SafeImageProps {
   className?: string;
 }
 
+function isVideoMedia(src: string): boolean {
+  const lower = src.trim().toLowerCase();
+  if (lower.startsWith('data:video/mp4')) return true;
+  const clean = lower.split('?')[0].split('#')[0];
+  return clean.endsWith('.mp4');
+}
+
 export const SafeImage: React.FC<SafeImageProps> = ({ src, alt, className = '' }) => {
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
 
   if (!src || failed) {
     return (
@@ -18,6 +29,20 @@ export const SafeImage: React.FC<SafeImageProps> = ({ src, alt, className = '' }
         <ImageIcon className="w-6 h-6 mb-1.5 opacity-60" />
         <span className="text-xs font-medium line-clamp-2">{alt}</span>
       </div>
+    );
+  }
+
+  if (isVideoMedia(src)) {
+    return (
+      <video
+        src={src}
+        autoPlay
+        loop
+        muted
+        playsInline
+        onError={() => setFailed(true)}
+        className={className}
+      />
     );
   }
 

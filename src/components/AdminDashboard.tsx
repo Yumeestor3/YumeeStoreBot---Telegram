@@ -128,6 +128,7 @@ interface DashboardPayload {
   groups: Array<{
     chat_id: string;
     title: string;
+    type?: string;
     welcome_enabled: number;
     goodbye_enabled: number;
     max_warns: number;
@@ -224,6 +225,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     reason: 'Manual moderator warn',
   });
 
+  // Broadcast Target Group / Channel Form
+  const [targetForm, setTargetForm] = useState({
+    chatId: '',
+    title: '',
+    type: 'channel' as 'channel' | 'supergroup',
+  });
+
   const showNotice = (msg: string) => {
     setNotice(msg);
     setTimeout(() => setNotice(''), 3500);
@@ -312,12 +320,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     return json;
   };
 
-  const handleFileUpload = (file: File | undefined, onLoaded: (dataUrl: string) => void) => {
+  const handleFileUpload = (file: File | undefined, onLoaded: (url: string) => void) => {
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        onLoaded(reader.result);
+    reader.onload = async () => {
+      if (typeof reader.result !== 'string') return;
+      const dataUrl = reader.result;
+      try {
+        const res = await fetch('/api/admin/upload', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminToken}`,
+          },
+          body: JSON.stringify({ dataUrl }),
+        });
+        if (res.ok) {
+          const json = await res.json();
+          if (json.url) {
+            onLoaded(json.url);
+            showNotice(`Media ${file.name} berhasil diunggah.`);
+            return;
+          }
+        }
+        const err = await res.json().catch(() => ({}));
+        showNotice(err.error || 'Gagal mengunggah media.');
+      } catch {
+        onLoaded(dataUrl);
       }
     };
     reader.readAsDataURL(file);
@@ -840,35 +869,53 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </div>
                       <div>
                         <label className="block text-xs font-medium text-slate-600 mb-1">
-                          Product Photo (Preset or Upload)
+                          Foto / GIF Produk (Preset, Upload GIF, atau URL)
                         </label>
-                        <div className="flex gap-2">
-                          <select
+                        <div className="space-y-1.5">
+                          <div className="flex gap-2">
+                            <select
+                              value={
+                                IMAGE_PRESETS.some((p) => p.url === prodForm.image_url)
+                                  ? prodForm.image_url
+                                  : ''
+                              }
+                              onChange={(e) => {
+                                if (e.target.value) {
+                                  setProdForm({ ...prodForm, image_url: e.target.value });
+                                }
+                              }}
+                              className="flex-1 text-xs px-2 py-2 rounded-lg border border-[#E5D5DF] bg-[#FDF9FB]"
+                            >
+                              <option value="">Custom / Upload / GIF</option>
+                              {IMAGE_PRESETS.map((p) => (
+                                <option key={p.url} value={p.url}>
+                                  {p.label}
+                                </option>
+                              ))}
+                            </select>
+                            <label className="px-2.5 py-2 text-xs font-medium rounded-lg bg-[#EEF6FD] text-[#376391] cursor-pointer whitespace-nowrap">
+                              Upload Foto/GIF
+                              <input
+                                type="file"
+                                accept="image/*,image/gif,.gif,video/mp4"
+                                className="hidden"
+                                onChange={(e) =>
+                                  handleFileUpload(e.target.files?.[0], (url) =>
+                                    setProdForm({ ...prodForm, image_url: url })
+                                  )
+                                }
+                              />
+                            </label>
+                          </div>
+                          <input
+                            type="text"
                             value={prodForm.image_url}
                             onChange={(e) =>
                               setProdForm({ ...prodForm, image_url: e.target.value })
                             }
-                            className="flex-1 text-xs px-2 py-2 rounded-lg border border-[#E5D5DF] bg-[#FDF9FB]"
-                          >
-                            {IMAGE_PRESETS.map((p) => (
-                              <option key={p.url} value={p.url}>
-                                {p.label}
-                              </option>
-                            ))}
-                          </select>
-                          <label className="px-2.5 py-2 text-xs font-medium rounded-lg bg-[#EEF6FD] text-[#376391] cursor-pointer whitespace-nowrap">
-                            Upload
-                            <input
-                              type="file"
-                              accept="image/*"
-                              className="hidden"
-                              onChange={(e) =>
-                                handleFileUpload(e.target.files?.[0], (url) =>
-                                  setProdForm({ ...prodForm, image_url: url })
-                                )
-                              }
-                            />
-                          </label>
+                            placeholder="https://...gif atau path /uploads/..."
+                            className="w-full text-[11px] font-mono px-2.5 py-1.5 rounded-lg border border-[#E5D5DF] bg-[#FDF9FB]"
+                          />
                         </div>
                       </div>
                     </div>
@@ -994,6 +1041,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         onChange={(e) => setCatForm({ ...catForm, name_en: e.target.value })}
                         className="text-xs px-3 py-2 rounded-lg border border-[#E5D5DF]"
                       />
+                      <input
+                        type="text"
+                        placeholder="URL Foto / GIF (opsional)"
+                        value={catForm.image_url}
+                        onChange={(e) => setCatForm({ ...catForm, image_url: e.target.value })}
+                        className="text-xs px-3 py-2 rounded-lg border border-[#E5D5DF] font-mono"
+                      />
+                      <label className="px-3 py-2 text-xs font-medium rounded-lg bg-[#EEF6FD] text-[#376391] cursor-pointer whitespace-nowrap">
+                        Upload Foto/GIF
+                        <input
+                          type="file"
+                          accept="image/*,image/gif,.gif,video/mp4"
+                          className="hidden"
+                          onChange={(e) =>
+                            handleFileUpload(e.target.files?.[0], (url) =>
+                              setCatForm({ ...catForm, image_url: url })
+                            )
+                          }
+                        />
+                      </label>
                       <button
                         type="button"
                         onClick={() =>
@@ -1242,12 +1309,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <div className="space-y-6">
                   <div className="bg-white border border-[#EDE0E7] rounded-2xl p-6 space-y-4">
                     <h3 className="text-sm font-bold text-slate-900">
-                      Automated Product Broadcast Schedule
+                      Jadwal & Pengaturan Siaran Produk
                     </h3>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                       <div>
                         <label className="block text-xs font-medium text-slate-600 mb-1">
-                          Broadcast Interval
+                          Interval Otomatis
                         </label>
                         <select
                           value={settingsDraft.broadcast_interval_hours || '0'}
@@ -1259,16 +1326,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           }
                           className="w-full text-xs px-3 py-2 rounded-lg border border-[#E5D5DF] bg-[#FDF9FB]"
                         >
-                          <option value="0">Off (Manual Only)</option>
-                          <option value="2">Every 2 Hours</option>
-                          <option value="4">Every 4 Hours</option>
-                          <option value="6">Every 6 Hours</option>
-                          <option value="8">Every 8 Hours</option>
+                          <option value="0">Mati (Manual Saja)</option>
+                          <option value="2">Setiap 2 Jam</option>
+                          <option value="4">Setiap 4 Jam</option>
+                          <option value="6">Setiap 6 Jam</option>
+                          <option value="8">Setiap 8 Jam</option>
                         </select>
                       </div>
                       <div>
                         <label className="block text-xs font-medium text-slate-600 mb-1">
-                          Target Telegram Group
+                          Tujuan Grup / Channel
                         </label>
                         <select
                           value={settingsDraft.broadcast_target_chat_id || 'all'}
@@ -1280,40 +1347,347 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           }
                           className="w-full text-xs px-3 py-2 rounded-lg border border-[#E5D5DF] bg-[#FDF9FB]"
                         >
-                          <option value="all">All Registered Groups</option>
+                          <option value="all">
+                            Semua Grup & Channel ({data.groups.length})
+                          </option>
                           {data.groups.map((g) => (
                             <option key={g.chat_id} value={g.chat_id}>
-                              {g.title} ({g.chat_id})
+                              [{g.type === 'channel' ? 'Channel' : 'Grup'}] {g.title} ({g.chat_id})
                             </option>
                           ))}
                         </select>
                       </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-600 mb-1">
+                          Produk yang Disiarkan
+                        </label>
+                        <select
+                          value={settingsDraft.broadcast_product_id || 'auto'}
+                          onChange={(e) =>
+                            setSettingsDraft({
+                              ...settingsDraft,
+                              broadcast_product_id: e.target.value,
+                            })
+                          }
+                          className="w-full text-xs px-3 py-2 rounded-lg border border-[#E5D5DF] bg-[#FDF9FB]"
+                        >
+                          <option value="auto">Putar Otomatis Semua Produk</option>
+                          {data.products
+                            .filter((p) => p.is_active && p.stock > 0)
+                            .map((p) => (
+                              <option key={p.id} value={String(p.id)}>
+                                {p.name_id} (Stok: {p.stock})
+                              </option>
+                            ))}
+                        </select>
+                      </div>
                     </div>
 
-                    <div className="flex flex-wrap gap-3">
+                    <div className="pt-4 border-t border-[#F2E6EC] space-y-4">
+                      <div>
+                        <h4 className="text-xs font-bold text-slate-900">
+                          Ubah Teks, Deskripsi, Tombol &amp; Foto/GIF Iklan Siaran
+                        </h4>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          Kosongkan kolom jika ingin memakai data otomatis dari produk. Anda juga dapat memakai variabel{' '}
+                          <code className="font-mono text-[#B84D74]">{'{name}'}</code>,{' '}
+                          <code className="font-mono text-[#B84D74]">{'{price}'}</code>,{' '}
+                          <code className="font-mono text-[#B84D74]">{'{stock}'}</code>,{' '}
+                          <code className="font-mono text-[#B84D74]">{'{desc}'}</code>, atau{' '}
+                          <code className="font-mono text-[#B84D74]">{'{seller}'}</code>.
+                        </p>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                          <label className="block text-xs font-medium text-slate-600 mb-1">
+                            Header / Judul Atas Iklan (ketik &quot;-&quot; untuk sembunyikan)
+                          </label>
+                          <input
+                            type="text"
+                            value={settingsDraft.broadcast_header_text || ''}
+                            onChange={(e) =>
+                              setSettingsDraft({
+                                ...settingsDraft,
+                                broadcast_header_text: e.target.value,
+                              })
+                            }
+                            placeholder="📢 [YueStBot Auto Broadcast]"
+                            className="w-full text-xs px-3 py-2 rounded-lg border border-[#E5D5DF] bg-[#FDF9FB]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-slate-600 mb-1">
+                            Judul Promo / Nama Produk Kustom (opsional)
+                          </label>
+                          <input
+                            type="text"
+                            value={settingsDraft.broadcast_custom_title || ''}
+                            onChange={(e) =>
+                              setSettingsDraft({
+                                ...settingsDraft,
+                                broadcast_custom_title: e.target.value,
+                              })
+                            }
+                            placeholder="Otomatis ikuti nama produk jika kosong"
+                            className="w-full text-xs px-3 py-2 rounded-lg border border-[#E5D5DF] bg-[#FDF9FB]"
+                          />
+                        </div>
+                        <div className="md:col-span-2">
+                          <label className="block text-xs font-medium text-slate-600 mb-1">
+                            Teks Deskripsi / Isi Pesan Siaran
+                          </label>
+                          <textarea
+                            rows={3}
+                            value={settingsDraft.broadcast_custom_description || ''}
+                            onChange={(e) =>
+                              setSettingsDraft({
+                                ...settingsDraft,
+                                broadcast_custom_description: e.target.value,
+                              })
+                            }
+                            placeholder="Tulis teks iklan / deskripsi promo bebas di sini (kosongkan untuk memakai deskripsi produk)..."
+                            className="w-full text-xs px-3 py-2 rounded-lg border border-[#E5D5DF] bg-[#FDF9FB]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-slate-600 mb-1">
+                            Teks Tombol Beli (CTA)
+                          </label>
+                          <input
+                            type="text"
+                            value={settingsDraft.broadcast_button_text || ''}
+                            onChange={(e) =>
+                              setSettingsDraft({
+                                ...settingsDraft,
+                                broadcast_button_text: e.target.value,
+                              })
+                            }
+                            placeholder="⚡ Beli Sekarang (QRIS)"
+                            className="w-full text-xs px-3 py-2 rounded-lg border border-[#E5D5DF] bg-[#FDF9FB]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-slate-600 mb-1">
+                            Foto / GIF Khusus Siaran (opsional)
+                          </label>
+                          <div className="flex gap-2">
+                            <input
+                              type="text"
+                              value={settingsDraft.broadcast_custom_image || ''}
+                              onChange={(e) =>
+                                setSettingsDraft({
+                                  ...settingsDraft,
+                                  broadcast_custom_image: e.target.value,
+                                })
+                              }
+                              placeholder="Kosongkan untuk pakai foto/GIF produk"
+                              className="flex-1 text-xs font-mono px-3 py-2 rounded-lg border border-[#E5D5DF] bg-[#FDF9FB]"
+                            />
+                            <label className="px-3 py-2 text-xs font-medium rounded-lg bg-[#EEF6FD] text-[#376391] cursor-pointer whitespace-nowrap">
+                              Upload Foto/GIF
+                              <input
+                                type="file"
+                                accept="image/*,image/gif,.gif,video/mp4"
+                                className="hidden"
+                                onChange={(e) =>
+                                  handleFileUpload(e.target.files?.[0], (url) =>
+                                    setSettingsDraft({
+                                      ...settingsDraft,
+                                      broadcast_custom_image: url,
+                                    })
+                                  )
+                                }
+                              />
+                            </label>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-3 pt-2">
                       <button
                         type="button"
                         onClick={() =>
                           apiCall('/api/admin/settings', 'PUT', {
                             broadcast_interval_hours: settingsDraft.broadcast_interval_hours,
                             broadcast_target_chat_id: settingsDraft.broadcast_target_chat_id,
-                          }).then(() => showNotice('Broadcast schedule saved.'))
+                            broadcast_product_id: settingsDraft.broadcast_product_id || 'auto',
+                            broadcast_header_text: settingsDraft.broadcast_header_text || '',
+                            broadcast_custom_title: settingsDraft.broadcast_custom_title || '',
+                            broadcast_custom_description:
+                              settingsDraft.broadcast_custom_description || '',
+                            broadcast_button_text: settingsDraft.broadcast_button_text || '',
+                            broadcast_custom_image: settingsDraft.broadcast_custom_image || '',
+                          }).then(() => showNotice('Pengaturan & teks siaran disimpan.'))
                         }
                         className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#C95D84] text-white"
                       >
-                        Save Schedule
+                        Simpan Pengaturan &amp; Teks Siaran
                       </button>
                       <button
                         type="button"
                         onClick={() =>
-                          apiCall('/api/admin/broadcast/send-now', 'POST', {}).then((r) =>
-                            showNotice(`Broadcast triggered: ${r.productName || 'Done'}`)
+                          apiCall('/api/admin/broadcast/send-now', 'POST', {
+                            productId:
+                              settingsDraft.broadcast_product_id &&
+                              settingsDraft.broadcast_product_id !== 'auto'
+                                ? Number(settingsDraft.broadcast_product_id)
+                                : undefined,
+                          }).then((r) =>
+                            showNotice(`Siaran dikirim: ${r.productName || 'Selesai'}`)
                           )
                         }
                         className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#5A8DC2] text-white"
                       >
-                        Send Broadcast Now
+                        Kirim Siaran Sekarang
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSettingsDraft({
+                            ...settingsDraft,
+                            broadcast_header_text: '',
+                            broadcast_custom_title: '',
+                            broadcast_custom_description: '',
+                            broadcast_button_text: '',
+                            broadcast_custom_image: '',
+                          });
+                          apiCall('/api/admin/settings', 'PUT', {
+                            broadcast_header_text: '',
+                            broadcast_custom_title: '',
+                            broadcast_custom_description: '',
+                            broadcast_button_text: '',
+                            broadcast_custom_image: '',
+                          }).then(() => showNotice('Teks siaran dikembalikan ke default produk.'));
+                        }}
+                        className="px-4 py-2 text-xs font-semibold rounded-lg bg-white border border-[#E5D5DF] text-slate-700 hover:bg-slate-50"
+                      >
+                        Reset Teks Default
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Target Groups & Channels Manager */}
+                  <div className="bg-white border border-[#EDE0E7] rounded-2xl p-6 space-y-4">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900">
+                        Tambah & Kelola Grup / Channel Tujuan
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Masukkan @username Channel publik atau ID Grup/Channel (-100...). Pastikan bot sudah menjadi Admin di tujuan tersebut.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
+                      <input
+                        type="text"
+                        value={targetForm.chatId}
+                        onChange={(e) => setTargetForm({ ...targetForm, chatId: e.target.value })}
+                        placeholder="@channel_anda atau -1001234567890"
+                        className="text-xs px-3 py-2 rounded-lg border border-[#E5D5DF] bg-[#FDF9FB] font-mono"
+                      />
+                      <input
+                        type="text"
+                        value={targetForm.title}
+                        onChange={(e) => setTargetForm({ ...targetForm, title: e.target.value })}
+                        placeholder="Nama Grup / Channel (opsional)"
+                        className="text-xs px-3 py-2 rounded-lg border border-[#E5D5DF] bg-[#FDF9FB]"
+                      />
+                      <select
+                        value={targetForm.type}
+                        onChange={(e) =>
+                          setTargetForm({
+                            ...targetForm,
+                            type: e.target.value as 'channel' | 'supergroup',
+                          })
+                        }
+                        className="text-xs px-3 py-2 rounded-lg border border-[#E5D5DF] bg-[#FDF9FB]"
+                      >
+                        <option value="channel">Channel Telegram</option>
+                        <option value="supergroup">Grup Telegram</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!targetForm.chatId.trim()) {
+                            showNotice('Isi @username channel atau ID -100... terlebih dahulu.');
+                            return;
+                          }
+                          apiCall('/api/admin/groups', 'POST', {
+                            chatId: targetForm.chatId.trim(),
+                            title: targetForm.title.trim(),
+                            type: targetForm.type,
+                            setAsTarget: true,
+                          })
+                            .then(() => {
+                              setTargetForm({ chatId: '', title: '', type: 'channel' });
+                              showNotice('Tujuan Grup/Channel ditambahkan & dipilih sebagai target.');
+                            })
+                            .catch((err) => showNotice(err.message));
+                        }}
+                        className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#C95D84] text-white"
+                      >
+                        + Tambah & Pilih Tujuan
+                      </button>
+                    </div>
+
+                    <div className="divide-y divide-[#F2E6EC] border border-[#F2E6EC] rounded-xl overflow-hidden">
+                      {data.groups.length === 0 ? (
+                        <div className="p-6 text-center text-xs text-slate-500">
+                          Belum ada Grup atau Channel terdaftar. Tambahkan di atas atau jadikan bot Admin di Telegram.
+                        </div>
+                      ) : (
+                        data.groups.map((g) => {
+                          const isSelected =
+                            (settingsDraft.broadcast_target_chat_id || 'all') === g.chat_id;
+                          return (
+                            <div
+                              key={g.chat_id}
+                              className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 bg-[#FDFBFC]"
+                            >
+                              <div>
+                                <div className="text-xs font-semibold text-slate-900">
+                                  {g.title}
+                                </div>
+                                <div className="text-[11px] text-slate-500 font-mono">
+                                  {g.type === 'channel' ? 'Channel' : 'Grup'} · {g.chat_id}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    apiCall('/api/admin/settings', 'PUT', {
+                                      broadcast_target_chat_id: g.chat_id,
+                                    }).then(() =>
+                                      showNotice(`Target siaran diatur ke ${g.title}.`)
+                                    )
+                                  }
+                                  className={`px-3 py-1.5 text-[11px] font-semibold rounded-lg border ${
+                                    isSelected
+                                      ? 'bg-[#EEF6FD] text-[#2F669E] border-[#B6D5F4]'
+                                      : 'bg-white text-slate-700 border-[#E5D5DF]'
+                                  }`}
+                                >
+                                  {isSelected ? '✓ Target Aktif' : 'Jadikan Tujuan'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    apiCall(
+                                      `/api/admin/groups/${encodeURIComponent(g.chat_id)}`,
+                                      'DELETE'
+                                    ).then(() => showNotice('Tujuan siaran dihapus.'))
+                                  }
+                                  className="px-3 py-1.5 text-[11px] font-semibold rounded-lg bg-white text-rose-700 border border-rose-200"
+                                >
+                                  Hapus
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
                     </div>
                   </div>
 
@@ -1614,10 +1988,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             className="flex-1 text-xs px-3 py-2 rounded-lg border border-[#E5D5DF]"
                           />
                           <label className="px-3 py-2 text-xs font-medium rounded-lg bg-[#EEF6FD] text-[#376391] cursor-pointer whitespace-nowrap">
-                            Upload QRIS
+                            Upload QRIS / GIF
                             <input
                               type="file"
-                              accept="image/*"
+                              accept="image/*,image/gif,.gif,video/mp4"
                               className="hidden"
                               onChange={(e) =>
                                 handleFileUpload(e.target.files?.[0], (url) =>
@@ -1703,24 +2077,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <div className="bg-white border border-[#EDE0E7] rounded-2xl p-6 space-y-5">
                     <div>
                       <h3 className="text-sm font-bold text-slate-900">
-                        Gambar Awal (/start) &amp; Gambar Setiap Halaman Bot
+                        Gambar / GIF Awal (/start) &amp; Semua Halaman Bot
                       </h3>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        Anda dapat memilih preset, menempelkan URL gambar, atau mengunggah gambar langsung dari perangkat untuk halaman /start dan menu lainnya.
+                        Mendukung JPG, PNG, WEBP, maupun GIF animasi. Anda dapat memilih preset, menempelkan URL (.gif/.jpg/.png), atau mengunggah file langsung dari perangkat.
                       </p>
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       {[
-                        { key: 'welcome_image', label: 'Gambar Awal /start (Menu Utama)' },
-                        { key: 'shop_image', label: 'Gambar Menu Shop / Kategori' },
-                        { key: 'orders_image', label: 'Gambar Menu My Orders & Pengiriman' },
-                        { key: 'profile_image', label: 'Gambar Menu My Profile' },
-                        { key: 'language_image', label: 'Gambar Menu Bahasa (Language)' },
-                        { key: 'vip_image', label: 'Gambar Langganan VIP & Clone Bot' },
-                        { key: 'contact_image', label: 'Gambar Menu Contact Admin' },
-                        { key: 'group_welcome_image', label: 'Gambar Welcome Grup' },
-                        { key: 'group_goodbye_image', label: 'Gambar Goodbye Grup' },
+                        { key: 'welcome_image', label: 'Gambar / GIF Awal /start (Menu Utama)' },
+                        { key: 'shop_image', label: 'Gambar / GIF Menu Shop / Kategori' },
+                        { key: 'orders_image', label: 'Gambar / GIF Menu My Orders & Pengiriman' },
+                        { key: 'profile_image', label: 'Gambar / GIF Menu My Profile' },
+                        { key: 'language_image', label: 'Gambar / GIF Menu Bahasa (Language)' },
+                        { key: 'vip_image', label: 'Gambar / GIF Langganan VIP & Clone Bot' },
+                        { key: 'contact_image', label: 'Gambar / GIF Menu Contact Admin' },
+                        { key: 'group_welcome_image', label: 'Gambar / GIF Welcome Grup' },
+                        { key: 'group_goodbye_image', label: 'Gambar / GIF Goodbye Grup' },
                       ].map((slot) => (
                         <div
                           key={slot.key}
@@ -1752,7 +2126,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 }}
                                 className="flex-1 min-w-0 text-[11px] px-2 py-1.5 rounded-lg border border-[#E5D5DF] bg-white"
                               >
-                                <option value="">Custom / Upload</option>
+                                <option value="">Custom / Upload / GIF</option>
                                 {IMAGE_PRESETS.map((p) => (
                                   <option key={p.url} value={p.url}>
                                     {p.label}
@@ -1760,10 +2134,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 ))}
                               </select>
                               <label className="px-2.5 py-1.5 text-[11px] font-semibold rounded-lg bg-[#FDF1F6] hover:bg-[#FAE4ED] text-[#B84D74] border border-[#F3D5E1] cursor-pointer whitespace-nowrap shrink-0">
-                                Upload
+                                Upload / GIF
                                 <input
                                   type="file"
-                                  accept="image/*"
+                                  accept="image/*,image/gif,.gif,video/mp4"
                                   className="hidden"
                                   onChange={(e) =>
                                     handleFileUpload(e.target.files?.[0], (url) =>
@@ -1779,7 +2153,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               onChange={(e) =>
                                 setSettingsDraft({ ...settingsDraft, [slot.key]: e.target.value })
                               }
-                              placeholder="https://... atau upload file"
+                              placeholder="https://...gif atau upload file"
                               className="w-full text-[11px] font-mono px-2 py-1 rounded-md border border-[#E5D5DF] bg-white text-slate-600"
                             />
                           </div>

@@ -338,6 +338,12 @@ export class StoreDatabase {
         '🌷 Goodbye {user}, thank you for being with {group}.',
       broadcast_interval_hours: '0',
       broadcast_target_chat_id: 'all',
+      broadcast_product_id: 'auto',
+      broadcast_header_text: '',
+      broadcast_custom_title: '',
+      broadcast_custom_description: '',
+      broadcast_button_text: '',
+      broadcast_custom_image: '',
       last_broadcast_at: '',
     };
 
@@ -1120,6 +1126,10 @@ export class StoreDatabase {
     return this.db
       .prepare('SELECT * FROM groups WHERE chat_id = ?')
       .get(chatId) as unknown as GroupRecord | undefined;
+  }
+
+  deleteGroup(chatId: string) {
+    this.db.prepare('DELETE FROM groups WHERE chat_id = ?').run(chatId);
   }
 
   addGroupWarn(

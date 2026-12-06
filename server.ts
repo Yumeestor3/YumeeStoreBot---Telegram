@@ -60,18 +60,54 @@ function sanitizeImageUrl(url: string | undefined, fallback: string): string {
   const trimmed = url.trim();
   if (
     trimmed.startsWith('/src/assets/images/') ||
+    trimmed.startsWith('/uploads/') ||
     trimmed.startsWith('https://') ||
     trimmed.startsWith('http://') ||
-    trimmed.startsWith('data:image/')
+    /^data:(image\/(png|jpeg|jpg|webp|gif)|video\/mp4);base64,/i.test(trimmed)
   ) {
     return trimmed;
   }
   return fallback;
 }
 
+function saveDataUrlToUploads(dataUrl: string, prefix = 'up'): string | null {
+  const match = dataUrl.match(/^data:(image\/(png|jpeg|jpg|webp|gif)|video\/mp4);base64,([A-Za-z0-9+/=]+)$/i);
+  if (!match) return null;
+  const mime = match[1].toLowerCase();
+  const base64Data = match[3];
+  const buffer = Buffer.from(base64Data, 'base64');
+  if (buffer.length === 0 || buffer.length > 10 * 1024 * 1024) {
+    return null;
+  }
+  const extMap: Record<string, string> = {
+    'image/png': 'png',
+    'image/jpeg': 'jpg',
+    'image/jpg': 'jpg',
+    'image/webp': 'webp',
+    'image/gif': 'gif',
+    'video/mp4': 'mp4',
+  };
+  const ext = extMap[mime] || 'bin';
+  const uploadDir = path.resolve(process.cwd(), 'data', 'uploads');
+  if (!fs.existsSync(uploadDir)) {
+    fs.mkdirSync(uploadDir, { recursive: true });
+  }
+  const filename = `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${ext}`;
+  const dest = path.resolve(uploadDir, filename);
+  if (!dest.startsWith(uploadDir + path.sep)) return null;
+  fs.writeFileSync(dest, buffer);
+  return `/uploads/${filename}`;
+}
+
 async function createApp() {
   const app = express();
   app.use(express.json({ limit: '12mb' }));
+
+  const uploadsDir = path.resolve(process.cwd(), 'data', 'uploads');
+  if (!fs.existsSync(uploadsDir)) {
+    fs.mkdirSync(uploadsDir, { recursive: true });
+  }
+  app.use('/uploads', express.static(uploadsDir));
 
   // Health endpoint
   app.get('/api/health', (_req, res) => {
@@ -180,9 +216,39 @@ async function createApp() {
         username: String(username || 'pastel_guest').replace(/^@/, ''),
         fullName: String(fullName || 'Ayu Lestari'),
       };
+      const cb = String(callbackData || 'menu:home');
       const { db, isClone } = getTargetDb(cloneId);
       const engine = new BotEngine(db, isClone);
-      const view = await engine.handleCallback(actor, String(callbackData || 'menu:home'));
+
+      const adminHandle = db.getSetting('admin_username', 'yumee_yue').toLowerCase();
+      const isActorAdmin = actor.username.toLowerCase() === adminHandle;
+
+      if (isActorAdmin && cb === 'admin:bcast_now') {
+        await runBroadcastCycle(true);
+        const view = await engine.handleCallback(actor, 'admin:broadcast');
+        view.toast = 'Siaran produk berhasil dikirim!';
+        res.json({ view });
+        return;
+      }
+
+      if (isActorAdmin && !isClone && cb.startsWith('admin:verify_clone:')) {
+        const targetCloneId = Number(cb.split(':')[2]);
+        const clone = mainDb.updateCloneStatus(targetCloneId, 'Active');
+        if (clone) {
+          await telegrafManager.startCloneBot(clone);
+        }
+        const view = await engine.handleCallback(actor, 'admin:clones');
+        view.toast = 'Clone Bot disetujui & aktif!';
+        res.json({ view });
+        return;
+      }
+
+      if (isActorAdmin && !isClone && cb.startsWith('admin:disable_clone:')) {
+        const targetCloneId = Number(cb.split(':')[2]);
+        telegrafManager.stopCloneBot(targetCloneId);
+      }
+
+      const view = await engine.handleCallback(actor, cb);
 
       // Forward any real Telegram notifications if main bot is online
       if (view.notifications) {
@@ -210,6 +276,11 @@ async function createApp() {
       };
       const { db, isClone } = getTargetDb(cloneId);
       const engine = new BotEngine(db, isClone);
+      if (String(text || '').trim() === '/admin') {
+        const view = await engine.renderAdminMenu(actor);
+        res.json({ view });
+        return;
+      }
       const view = await engine.handleTextInput(actor, String(text || ''), (tok) =>
         telegrafManager.verifyTelegramToken(tok)
       );
@@ -221,6 +292,30 @@ async function createApp() {
       res.json({ view });
     } catch (err: any) {
       res.status(500).json({ error: err?.message || 'Text input failed' });
+    }
+  });
+
+  app.post('/api/bot/photo', async (req, res) => {
+    try {
+      const { telegramId, username, fullName, imageUrl, cloneId } = req.body || {};
+      const actor: BotActor = {
+        telegramId: String(telegramId || '77001122'),
+        username: String(username || 'pastel_guest').replace(/^@/, ''),
+        fullName: String(fullName || 'Ayu Lestari'),
+      };
+      const { db, isClone } = getTargetDb(cloneId);
+      const engine = new BotEngine(db, isClone);
+      const rawImg = String(imageUrl || '');
+      const persisted = rawImg.startsWith('data:') ? saveDataUrlToUploads(rawImg, 'sim') : null;
+      const safeImg = persisted || sanitizeImageUrl(rawImg, DEFAULT_IMAGES.welcome);
+      const view = await engine.handlePhotoInput(actor, safeImg);
+      if (!view) {
+        res.json({ view: await engine.renderMainMenu(actor) });
+        return;
+      }
+      res.json({ view });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Photo input failed' });
     }
   });
 
@@ -632,6 +727,19 @@ async function createApp() {
     res.json({ ok: true });
   });
 
+  // Admin Media Upload (supports PNG, JPG, WEBP, GIF, MP4)
+  app.post('/api/admin/upload', requireAdmin, (req, res) => {
+    const dataUrl = String(req.body?.dataUrl || '');
+    const saved = saveDataUrlToUploads(dataUrl, 'adm');
+    if (!saved) {
+      res.status(400).json({
+        error: 'Format media tidak didukung atau melebihi batas 10MB (gunakan JPG, PNG, WEBP, atau GIF).',
+      });
+      return;
+    }
+    res.json({ url: saved });
+  });
+
   // Settings (QRIS, Seller username, Broadcast interval, Images, Captions)
   app.put('/api/admin/settings', requireAdmin, (req, res) => {
     const { db } = getTargetDb(req.query.cloneId as string | undefined);
@@ -660,12 +768,21 @@ async function createApp() {
       'group_goodbye_caption_en',
       'broadcast_interval_hours',
       'broadcast_target_chat_id',
+      'broadcast_product_id',
+      'broadcast_header_text',
+      'broadcast_custom_title',
+      'broadcast_custom_description',
+      'broadcast_button_text',
+      'broadcast_custom_image',
     ];
 
     const body = req.body || {};
     for (const key of allowedKeys) {
       if (body[key] !== undefined) {
-        if (key.endsWith('_image') || key === 'qris_image_url') {
+        if (key === 'broadcast_custom_image') {
+          const val = String(body[key]).trim();
+          db.setSetting(key, val ? sanitizeImageUrl(val, '') : '');
+        } else if (key.endsWith('_image') || key === 'qris_image_url') {
           db.setSetting(key, sanitizeImageUrl(String(body[key]), DEFAULT_IMAGES.welcome));
         } else {
           db.setSetting(key, String(body[key]));
@@ -695,6 +812,44 @@ async function createApp() {
     }
     const result = await runBroadcastCycle(true);
     res.json({ ok: result.executed, ...result });
+  });
+
+  // Group / Channel Target Management for Broadcast & Moderation
+  app.post('/api/admin/groups', requireAdmin, (req, res) => {
+    const rawChatId = String(req.body?.chatId || '').trim().replace(/\s+/g, '');
+    const title = String(req.body?.title || '').trim();
+    const type = ['group', 'supergroup', 'channel'].includes(String(req.body?.type || ''))
+      ? String(req.body.type)
+      : rawChatId.startsWith('@')
+        ? 'channel'
+        : 'supergroup';
+    const setAsTarget = req.body?.setAsTarget !== false;
+
+    const isChannelHandle = /^@[a-zA-Z0-9_]{3,}$/.test(rawChatId);
+    const isNumericChatId = /^-?\d{5,}$/.test(rawChatId);
+    if (!isChannelHandle && !isNumericChatId) {
+      res.status(400).json({
+        error: 'Format ID Grup / Channel tidak valid. Gunakan @username_channel atau ID -100...',
+      });
+      return;
+    }
+
+    const group = mainDb.upsertGroup(rawChatId, title || rawChatId, type);
+    if (setAsTarget) {
+      mainDb.setSetting('broadcast_target_chat_id', group.chat_id);
+    }
+    const settings = mainDb.getAllSettings();
+    delete settings.admin_password_hash;
+    res.json({ group, settings });
+  });
+
+  app.delete('/api/admin/groups/:chatId', requireAdmin, (req, res) => {
+    const chatId = decodeURIComponent(String(req.params.chatId || ''));
+    mainDb.deleteGroup(chatId);
+    if (mainDb.getSetting('broadcast_target_chat_id', 'all') === chatId) {
+      mainDb.setSetting('broadcast_target_chat_id', 'all');
+    }
+    res.json({ ok: true });
   });
 
   // Group Warn / Kick from Admin Console

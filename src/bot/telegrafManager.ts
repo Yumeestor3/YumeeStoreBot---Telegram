@@ -6,28 +6,93 @@ import { CloneRecord, DEFAULT_IMAGES, getCloneDb, mainDb, ProductRecord, StoreDa
 import { decryptBotToken } from '../utils/crypto.ts';
 import { BotActor, BotEngine, BotNotification, BotView, InlineButton } from './engine.ts';
 import { formatRupiah, I18N, Lang } from './i18n.ts';
+import { buildBroadcastPayload } from './broadcastBuilder.ts';
 
-function resolveTelegramPhoto(imageUrl: string): InputFile | string {
-  if (!imageUrl) {
-    return Input.fromLocalFile(path.resolve(process.cwd(), DEFAULT_IMAGES.welcome.replace(/^\//, '')));
+function isAnimatedMediaUrl(imageUrl: string): boolean {
+  if (!imageUrl) return false;
+  const lower = imageUrl.trim().toLowerCase();
+  if (lower.startsWith('data:image/gif') || lower.startsWith('data:video/mp4')) {
+    return true;
   }
-  if (imageUrl.startsWith('data:image/')) {
+  const cleanPath = lower.split('?')[0].split('#')[0];
+  return cleanPath.endsWith('.gif') || cleanPath.endsWith('.mp4');
+}
+
+function resolveTelegramMedia(imageUrl: string): { media: InputFile | string; isAnimation: boolean } {
+  const isAnimation = isAnimatedMediaUrl(imageUrl);
+  if (!imageUrl) {
+    return {
+      media: Input.fromLocalFile(path.resolve(process.cwd(), DEFAULT_IMAGES.welcome.replace(/^\//, ''))),
+      isAnimation: false,
+    };
+  }
+  if (imageUrl.startsWith('data:image/') || imageUrl.startsWith('data:video/')) {
     const [header, base64 = ''] = imageUrl.split(',');
-    const extMatch = header.match(/data:image\/([a-zA-Z0-9+]+);/);
-    const ext = extMatch ? extMatch[1].replace('jpeg', 'jpg') : 'png';
-    return Input.fromBuffer(Buffer.from(base64, 'base64'), `media.${ext}`);
+    const extMatch = header.match(/data:(?:image|video)\/([a-zA-Z0-9+]+);/);
+    const ext = extMatch ? extMatch[1].replace('jpeg', 'jpg') : isAnimation ? 'gif' : 'png';
+    return {
+      media: Input.fromBuffer(Buffer.from(base64, 'base64'), `media.${ext}`),
+      isAnimation,
+    };
+  }
+  if (imageUrl.startsWith('/uploads/')) {
+    const uploadDir = path.resolve(process.cwd(), 'data', 'uploads');
+    const resolved = path.resolve(uploadDir, path.basename(imageUrl));
+    if (resolved.startsWith(uploadDir + path.sep) && fs.existsSync(resolved)) {
+      return { media: Input.fromLocalFile(resolved), isAnimation };
+    }
   }
   if (imageUrl.startsWith('/src/') || imageUrl.startsWith('src/')) {
     const localPath = path.resolve(process.cwd(), imageUrl.replace(/^\//, ''));
     if (fs.existsSync(localPath)) {
-      return Input.fromLocalFile(localPath);
+      return { media: Input.fromLocalFile(localPath), isAnimation };
     }
   }
   if (imageUrl.startsWith('http://') || imageUrl.startsWith('https://')) {
-    return imageUrl;
+    return { media: imageUrl, isAnimation };
   }
   const fallback = path.resolve(process.cwd(), DEFAULT_IMAGES.welcome.replace(/^\//, ''));
-  return Input.fromLocalFile(fallback);
+  return { media: Input.fromLocalFile(fallback), isAnimation: false };
+}
+
+async function sendChatMedia(
+  telegram: Telegraf['telegram'],
+  chatId: string | number,
+  imageUrl: string,
+  extra: Record<string, any>
+) {
+  const { media, isAnimation } = resolveTelegramMedia(imageUrl);
+  if (isAnimation) {
+    await telegram.sendAnimation(chatId, media, extra);
+    return;
+  }
+  try {
+    await telegram.sendPhoto(chatId, media, extra);
+  } catch (err) {
+    // Fallback to sendAnimation if remote URL serves a GIF without a .gif extension
+    if (typeof media === 'string' && media.startsWith('http')) {
+      await telegram.sendAnimation(chatId, media, extra);
+      return;
+    }
+    throw err;
+  }
+}
+
+async function replyCtxMedia(ctx: any, imageUrl: string, extra: Record<string, any>) {
+  const { media, isAnimation } = resolveTelegramMedia(imageUrl);
+  if (isAnimation) {
+    await ctx.replyWithAnimation(media, extra);
+    return;
+  }
+  try {
+    await ctx.replyWithPhoto(media, extra);
+  } catch (err) {
+    if (typeof media === 'string' && media.startsWith('http')) {
+      await ctx.replyWithAnimation(media, extra);
+      return;
+    }
+    throw err;
+  }
 }
 
 function toTelegrafKeyboard(buttons: InlineButton[][]) {
@@ -85,8 +150,7 @@ export class TelegrafManager {
         }
         if (!targetId) continue;
 
-        const photo = resolveTelegramPhoto(note.imageUrl);
-        await bot.telegram.sendPhoto(targetId, photo, {
+        await sendChatMedia(bot.telegram, targetId, note.imageUrl, {
           caption: note.caption,
           ...(note.buttons ? toTelegrafKeyboard(note.buttons) : {}),
         });
@@ -104,7 +168,7 @@ export class TelegrafManager {
   ) {
     if (!this.mainBot) return;
     try {
-      await this.mainBot.telegram.sendPhoto(userTelegramId, resolveTelegramPhoto(imageUrl), {
+      await sendChatMedia(this.mainBot.telegram, userTelegramId, imageUrl, {
         caption,
         ...(buttons ? toTelegrafKeyboard(buttons) : {}),
       });
@@ -113,25 +177,31 @@ export class TelegrafManager {
     }
   }
 
-  public async sendBroadcast(db: StoreDatabase, product: ProductRecord, botOverride?: Telegraf) {
+  public async sendBroadcast(
+    db: StoreDatabase,
+    product: ProductRecord,
+    botOverride?: Telegraf,
+    botUsernameOverride?: string
+  ) {
     const bot = botOverride || this.mainBot;
     const groups = db.listGroups();
     const targetSetting = db.getSetting('broadcast_target_chat_id', 'all');
-    const lang: Lang = db.getSetting('default_language', 'id') === 'en' ? 'en' : 'id';
-    const t = I18N[lang];
-    const name = lang === 'id' ? product.name_id : product.name_en;
-    const desc = lang === 'id' ? product.description_id : product.description_en;
+    const built = buildBroadcastPayload(db, product);
+    const caption = built.caption;
 
-    const caption =
-      `${t.broadcastTag}\n\n` +
-      `✨ ${name}\n` +
-      `💰 ${formatRupiah(product.price)} · Stok: ${product.stock}\n\n` +
-      `${desc}`;
+    const cleanBotUser = (botUsernameOverride || this.mainBotUsername || '').replace(/^@/, '');
 
-    const keyboard = toTelegrafKeyboard([
-      [{ text: t.btnBuyNow, callback_data: `shop:prod:${product.id}` }],
-      [{ text: t.btnShop, callback_data: 'menu:shop' }],
+    const groupKeyboard = toTelegrafKeyboard([
+      [{ text: built.buyButtonText, callback_data: `shop:prod:${product.id}` }],
+      [{ text: built.shopButtonText, callback_data: 'menu:shop' }],
     ]);
+
+    const channelKeyboard = cleanBotUser
+      ? toTelegrafKeyboard([
+          [{ text: built.buyButtonText, url: `https://t.me/${cleanBotUser}?start=prod_${product.id}` }],
+          [{ text: built.shopButtonText, url: `https://t.me/${cleanBotUser}?start=shop` }],
+        ])
+      : groupKeyboard;
 
     const targetChats =
       targetSetting && targetSetting !== 'all'
@@ -139,24 +209,26 @@ export class TelegrafManager {
         : groups.map((g) => g.chat_id);
 
     if (targetChats.length === 0) {
-      db.recordBroadcast(product.id, name, 'none', 'skipped_no_groups');
+      db.recordBroadcast(product.id, built.productName, 'none', 'skipped_no_groups');
       return;
     }
 
     for (const chatId of targetChats) {
       let status = 'recorded';
+      const matched = groups.find((g) => g.chat_id === chatId);
+      const isChannel = chatId.startsWith('@') || matched?.type === 'channel';
       if (bot) {
         try {
-          await bot.telegram.sendPhoto(chatId, resolveTelegramPhoto(product.image_url), {
+          await sendChatMedia(bot.telegram, chatId, built.imageUrl, {
             caption,
-            ...keyboard,
+            ...(isChannel ? channelKeyboard : groupKeyboard),
           });
           status = 'sent_telegram';
         } catch {
           status = 'recorded_offline_group';
         }
       }
-      db.recordBroadcast(product.id, name, chatId, status);
+      db.recordBroadcast(product.id, built.productName, chatId, status);
     }
   }
 
@@ -178,12 +250,11 @@ export class TelegrafManager {
     };
 
     const sendView = async (ctx: any, view: BotView, editMode = false) => {
-      const photo = resolveTelegramPhoto(view.imageUrl);
       const keyboard = toTelegrafKeyboard(view.buttons);
 
       if (editMode && ctx.callbackQuery?.message) {
         try {
-          await ctx.replyWithPhoto(photo, {
+          await replyCtxMedia(ctx, view.imageUrl, {
             caption: view.caption,
             ...keyboard,
           });
@@ -197,7 +268,7 @@ export class TelegrafManager {
           // fallback below
         }
       }
-      await ctx.replyWithPhoto(photo, {
+      await replyCtxMedia(ctx, view.imageUrl, {
         caption: view.caption,
         ...keyboard,
       });
@@ -213,14 +284,48 @@ export class TelegrafManager {
         db.upsertGroup(String(ctx.chat.id), (ctx.chat as any).title || 'Telegram Group', ctx.chat.type);
       }
       const actor = extractActor(ctx.from);
+      const startPayload = String((ctx as any).startPayload || '').trim();
+      if (startPayload.startsWith('prod_')) {
+        const prodId = Number(startPayload.slice(5));
+        if (!Number.isNaN(prodId) && prodId > 0) {
+          const view = await engine.handleCallback(actor, `shop:prod:${prodId}`);
+          await sendView(ctx, view, false);
+          return;
+        }
+      }
+      if (startPayload === 'shop') {
+        const view = await engine.handleCallback(actor, 'menu:shop');
+        await sendView(ctx, view, false);
+        return;
+      }
       const view = await engine.renderMainMenu(actor);
       await sendView(ctx, view, false);
+    });
+
+    bot.on('my_chat_member', async (ctx) => {
+      const chat = ctx.myChatMember?.chat as any;
+      const newStatus = ctx.myChatMember?.new_chat_member?.status;
+      if (!chat || !['group', 'supergroup', 'channel'].includes(chat.type)) return;
+      if (newStatus === 'member' || newStatus === 'administrator') {
+        const title =
+          chat.title || (chat.username ? `@${chat.username}` : `Telegram ${chat.type}`);
+        db.upsertGroup(String(chat.id), title, chat.type);
+      } else if (newStatus === 'left' || newStatus === 'kicked') {
+        db.deleteGroup(String(chat.id));
+      }
     });
 
     bot.command('menu', async (ctx) => {
       if (!ctx.from) return;
       const actor = extractActor(ctx.from);
       const view = await engine.renderMainMenu(actor);
+      await sendView(ctx, view, false);
+    });
+
+    bot.command('admin', async (ctx) => {
+      if (!ctx.from) return;
+      const actor = extractActor(ctx.from);
+      const view = await engine.renderAdminMenu(actor);
       await sendView(ctx, view, false);
     });
 
@@ -268,8 +373,9 @@ export class TelegrafManager {
             },
           ],
         ];
-        await ctx.replyWithPhoto(
-          resolveTelegramPhoto(db.getSetting('group_welcome_image', DEFAULT_IMAGES.groupWelcome)),
+        await replyCtxMedia(
+          ctx,
+          db.getSetting('group_welcome_image', DEFAULT_IMAGES.groupWelcome),
           {
             caption,
             ...toTelegrafKeyboard(viewButtons),
@@ -293,10 +399,9 @@ export class TelegrafManager {
       const displayName = member.username ? `@${member.username}` : member.first_name || 'Member';
       const caption = template.replace('{user}', displayName).replace('{group}', groupTitle);
 
-      await ctx.replyWithPhoto(
-        resolveTelegramPhoto(db.getSetting('group_goodbye_image', DEFAULT_IMAGES.groupGoodbye)),
-        { caption }
-      );
+      await replyCtxMedia(ctx, db.getSetting('group_goodbye_image', DEFAULT_IMAGES.groupGoodbye), {
+        caption,
+      });
     });
 
     bot.on('callback_query', async (ctx) => {
@@ -336,14 +441,37 @@ export class TelegrafManager {
         }
       }
 
-      // Handle inline Clone Bot approval directly from @yumee_yue Telegram DM
+      // Handle inline Clone Bot approval/disable directly from @yumee_yue Telegram DM
       if (!isClone && data.startsWith('admin:verify_clone:')) {
         const cloneId = Number(data.split(':')[2]);
         const clone = db.updateCloneStatus(cloneId, 'Active');
         if (clone) {
           await this.startCloneBot(clone);
           await ctx.answerCbQuery('Clone Bot approved & started!');
-          await ctx.reply(`✅ Clone Bot ${clone.clone_code} (@${clone.bot_username}) aktif & berjalan terisolasi.`);
+          const v = await engine.handleCallback(actor, 'admin:clones');
+          await sendView(ctx, v, true);
+          return;
+        }
+      }
+
+      if (!isClone && data.startsWith('admin:disable_clone:')) {
+        const cloneId = Number(data.split(':')[2]);
+        this.stopCloneBot(cloneId);
+      }
+
+      if (data === 'admin:bcast_now') {
+        const products = db.listProducts(undefined, true).filter((p) => p.stock > 0);
+        if (products.length > 0) {
+          const pickedId = db.getSetting('broadcast_product_id', 'auto');
+          const logs = db.listBroadcastLogs();
+          const product =
+            (pickedId !== 'auto' ? products.find((p) => String(p.id) === pickedId) : undefined) ||
+            products[logs.length % products.length];
+          const botInfoUsername = (ctx.botInfo as any)?.username || this.mainBotUsername;
+          await this.sendBroadcast(db, product, bot, botInfoUsername);
+          await ctx.answerCbQuery(`Siaran terkirim: ${product.name_id}`);
+          const v = await engine.handleCallback(actor, 'admin:broadcast');
+          await sendView(ctx, v, true);
           return;
         }
       }
@@ -373,6 +501,57 @@ export class TelegrafManager {
 
       await sendView(ctx, view, true);
       await this.dispatchNotifications(bot, db, view.notifications);
+    });
+
+    const handleTelegramMediaUpload = async (ctx: any, fileId: string, ext: string) => {
+      if (!ctx.from) return;
+      const actor = extractActor(ctx.from);
+      try {
+        const fileLink = await ctx.telegram.getFileLink(fileId);
+        if (fileLink.hostname !== 'api.telegram.org') return;
+        const resp = await fetch(fileLink.href);
+        if (!resp.ok) return;
+        const buf = Buffer.from(await resp.arrayBuffer());
+        if (buf.length === 0 || buf.length > 12 * 1024 * 1024) return;
+        const uploadDir = path.resolve(process.cwd(), 'data', 'uploads');
+        if (!fs.existsSync(uploadDir)) {
+          fs.mkdirSync(uploadDir, { recursive: true });
+        }
+        const safeExt = ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.mp4'].includes(ext) ? ext : '.jpg';
+        const filename = `tg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}${safeExt}`;
+        const dest = path.resolve(uploadDir, filename);
+        if (!dest.startsWith(uploadDir + path.sep)) return;
+        fs.writeFileSync(dest, buf);
+        const view = await engine.handlePhotoInput(actor, `/uploads/${filename}`);
+        if (view) {
+          await sendView(ctx, view, false);
+        }
+      } catch (err) {
+        console.error('[YueStBot] Media upload handling failed:', err);
+      }
+    };
+
+    bot.on('photo', async (ctx) => {
+      if (!ctx.from || !ctx.message?.photo?.length) return;
+      const largest = ctx.message.photo[ctx.message.photo.length - 1];
+      await handleTelegramMediaUpload(ctx, largest.file_id, '.jpg');
+    });
+
+    bot.on('animation', async (ctx) => {
+      if (!ctx.from || !ctx.message?.animation) return;
+      const anim = ctx.message.animation;
+      const ext = anim.mime_type === 'image/gif' ? '.gif' : '.mp4';
+      await handleTelegramMediaUpload(ctx, anim.file_id, ext);
+    });
+
+    bot.on('document', async (ctx) => {
+      if (!ctx.from || !ctx.message?.document) return;
+      const doc = ctx.message.document;
+      const isGif =
+        doc.mime_type === 'image/gif' ||
+        (doc.file_name && doc.file_name.toLowerCase().endsWith('.gif'));
+      if (!isGif) return;
+      await handleTelegramMediaUpload(ctx, doc.file_id, '.gif');
     });
 
     bot.on('text', async (ctx) => {
