@@ -95,7 +95,10 @@ export class BotEngine {
         { text: t.btnSubs, callback_data: 'menu:subs' },
         ...(this.isCloneInstance ? [] : [{ text: t.btnClone, callback_data: 'menu:clone' }]),
       ],
-      [{ text: t.btnContact, callback_data: 'menu:contact' }],
+      [
+        { text: t.btnContact, callback_data: 'menu:contact' },
+        { text: t.btnHelp, callback_data: 'menu:help' },
+      ],
       ...(this.isAdminActor(actor)
         ? [[{ text: '🛡️ Panel Admin (@yumee_yue)', callback_data: 'admin:panel' }]]
         : []),
@@ -595,6 +598,33 @@ export class BotEngine {
         caption: `${t.contactTitle}\n\n${t.contactBody}\n\n👑 Admin: @${adminHandle}`,
         buttons: [
           [{ text: `💬 Chat @${adminHandle}`, url: `https://t.me/${adminHandle}` }],
+          [{ text: t.btnBackMenu, callback_data: 'menu:home' }],
+        ],
+      };
+    }
+
+    // 11b. HELP & ALL FEATURES GUIDE (BILINGUAL)
+    if (data === 'menu:help') {
+      const adminSection = this.isAdminActor(actor) ? `\n\n${t.helpAdminNote}` : '';
+      return {
+        imageUrl: this.db.getSetting('welcome_image', DEFAULT_IMAGES.welcome),
+        caption: `${t.helpTitle}\n\n${t.helpBody}${adminSection}`,
+        buttons: [
+          [
+            { text: t.btnShop, callback_data: 'menu:shop' },
+            { text: t.btnOrders, callback_data: 'menu:orders' },
+          ],
+          [
+            { text: t.btnLanguage, callback_data: 'menu:language' },
+            { text: t.btnSubs, callback_data: 'menu:subs' },
+          ],
+          [
+            { text: t.btnClone, callback_data: 'menu:clone' },
+            { text: t.btnContact, callback_data: 'menu:contact' },
+          ],
+          ...(this.isAdminActor(actor)
+            ? [[{ text: '🛡️ Panel Admin (@yumee_yue)', callback_data: 'admin:panel' }]]
+            : []),
           [{ text: t.btnBackMenu, callback_data: 'menu:home' }],
         ],
       };

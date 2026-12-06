@@ -10,6 +10,7 @@ export interface Translations {
   btnClone: string;
   btnSubs: string;
   btnContact: string;
+  btnHelp: string;
   btnBackMenu: string;
   btnBack: string;
   shopTitle: string;
@@ -48,6 +49,9 @@ export interface Translations {
   cloneMyList: string;
   contactTitle: string;
   contactBody: string;
+  helpTitle: string;
+  helpBody: string;
+  helpAdminNote: string;
   groupWelcomeDefault: string;
   groupGoodbyeDefault: string;
   groupModTitle: string;
@@ -69,6 +73,7 @@ export const I18N: Record<Lang, Translations> = {
     btnClone: '🤖 Clone Bot VIP',
     btnSubs: '💎 Langganan Bot',
     btnContact: '💬 Contact Admin',
+    btnHelp: '❓ Bantuan',
     btnBackMenu: '🏠 Menu Utama',
     btnBack: '⬅️ Kembali',
     shopTitle: '🛍️ Katalog Kategori Produk',
@@ -116,6 +121,22 @@ export const I18N: Record<Lang, Translations> = {
     contactTitle: '💬 Hubungi Admin Utama',
     contactBody:
       'Butuh bantuan pesanan, verifikasi QRIS, atau konsultasi Clone Bot VIP?\nHubungi admin resmi kami secara langsung melalui tombol di bawah.',
+    helpTitle: '❓ Pusat Bantuan & Daftar Fitur YueStBot',
+    helpBody:
+      'Berikut semua fitur bot yang dapat Anda gunakan melalui tombol:\n\n' +
+      '🛍️ Shop / Products — Jelajahi kategori, lihat foto/GIF, harga, deskripsi & stok lalu beli lewat tombol.\n' +
+      '💳 Pembayaran QRIS — Scan kode QRIS, konfirmasi bayar, lalu produk digital dikirim otomatis setelah verifikasi admin.\n' +
+      '📦 My Orders — Pantau status pesanan dan buka kembali detail produk yang sudah terkirim.\n' +
+      '👤 My Profile — Cek statistik belanja, status langganan VIP, dan daftar Clone Bot Anda.\n' +
+      '🌐 Language — Ubah bahasa tampilan bot antara Bahasa Indonesia & Inggris kapan saja.\n' +
+      '💎 Langganan Bot — Pilih paket VIP via QRIS dengan pengingat masa aktif & perpanjangan mudah.\n' +
+      '🤖 Clone Bot VIP — Ajukan bot toko Telegram Anda sendiri menggunakan token @BotFather dengan database terisolasi.\n' +
+      '🛡️ Fitur Grup — Welcome & goodbye bergambar/GIF otomatis serta moderasi Warn / Kick berbasis tombol (/groupmenu).\n' +
+      '💬 Contact Admin — Hubungi admin resmi @yumee_yue secara langsung.',
+    helpAdminNote:
+      '👑 Fitur Khusus Admin (@yumee_yue):\n' +
+      '• 🛡️ Panel Admin (/admin) — Tambah/edit/hapus produk, foto/GIF, harga, stok, deskripsi, QRIS, bahasa & pelanggan langsung di bot.\n' +
+      '• 📢 Siaran Produk — Jadwal otomatis (2/4/6/8 jam) atau manual ke grup & channel tujuan dengan teks dan GIF kustom.',
     groupWelcomeDefault: '🌸 Selamat datang {user} di {group}!\nSemoga nyaman dan selalu patuhi aturan grup ya.',
     groupGoodbyeDefault: '🌷 Sampai jumpa {user}, terima kasih pernah menjadi bagian dari {group}.',
     groupModTitle: '🛡️ Panel Moderasi Grup',
@@ -135,6 +156,7 @@ export const I18N: Record<Lang, Translations> = {
     btnClone: '🤖 Clone Bot VIP',
     btnSubs: '💎 Bot Subscription',
     btnContact: '💬 Contact Admin',
+    btnHelp: '❓ Help',
     btnBackMenu: '🏠 Main Menu',
     btnBack: '⬅️ Back',
     shopTitle: '🛍️ Product Categories',
@@ -182,6 +204,22 @@ export const I18N: Record<Lang, Translations> = {
     contactTitle: '💬 Contact Primary Admin',
     contactBody:
       'Need order support, QRIS verification, or VIP Clone Bot assistance?\nReach our official admin directly using the button below.',
+    helpTitle: '❓ YueStBot Help & Feature Guide',
+    helpBody:
+      'Explore all bot features accessible directly via inline buttons:\n\n' +
+      '🛍️ Shop / Products — Browse categories, inspect photos/GIFs, descriptions, pricing & stock, and order with one tap.\n' +
+      '💳 QRIS Checkout — Pay via QRIS, confirm payment, and receive digital items automatically after admin verification.\n' +
+      '📦 My Orders — Track payment status and revisit delivered digital goods anytime.\n' +
+      '👤 My Profile — View total orders, spending summary, VIP subscription status, and active Clone Bots.\n' +
+      '🌐 Language — Switch the bot interface seamlessly between Indonesian & English.\n' +
+      '💎 Bot Subscription — Subscribe to VIP tiers via QRIS with expiry reminders and one-tap renewals.\n' +
+      '🤖 Clone Bot VIP — Launch your own isolated store bot using a @BotFather token.\n' +
+      '🛡️ Group Features — Automatic welcome/goodbye media and button-driven Warn / Kick moderation (/groupmenu).\n' +
+      '💬 Contact Admin — Message the primary admin @yumee_yue directly.',
+    helpAdminNote:
+      '👑 Admin Features (@yumee_yue):\n' +
+      '• 🛡️ Admin Panel (/admin) — Manage products, photos/GIFs, pricing, stock, QRIS settings, language & customers inside the bot.\n' +
+      '• 📢 Auto Broadcast — Send scheduled (2/4/6/8h) or instant product promos to target groups & channels with custom copy and GIFs.',
     groupWelcomeDefault: '🌸 Welcome {user} to {group}!\nGlad to have you here—please enjoy your stay.',
     groupGoodbyeDefault: '🌷 Goodbye {user}, thank you for being part of {group}.',
     groupModTitle: '🛡️ Group Moderation Panel',

@@ -281,6 +281,11 @@ async function createApp() {
         res.json({ view });
         return;
       }
+      if (String(text || '').trim() === '/help') {
+        const view = await engine.handleCallback(actor, 'menu:help');
+        res.json({ view });
+        return;
+      }
       const view = await engine.handleTextInput(actor, String(text || ''), (tok) =>
         telegrafManager.verifyTelegramToken(tok)
       );

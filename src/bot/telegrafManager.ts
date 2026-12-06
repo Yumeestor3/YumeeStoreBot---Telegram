@@ -322,6 +322,13 @@ export class TelegrafManager {
       await sendView(ctx, view, false);
     });
 
+    bot.help(async (ctx) => {
+      if (!ctx.from) return;
+      const actor = extractActor(ctx.from);
+      const view = await engine.handleCallback(actor, 'menu:help');
+      await sendView(ctx, view, false);
+    });
+
     bot.command('admin', async (ctx) => {
       if (!ctx.from) return;
       const actor = extractActor(ctx.from);
