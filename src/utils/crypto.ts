@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 
 const EPHEMERAL_KEY = crypto.randomBytes(32);
 
@@ -10,12 +12,46 @@ function getSessionSecret(): Buffer {
   return EPHEMERAL_KEY;
 }
 
-function getTokenEncryptionKey(): Buffer {
-  const raw = process.env.TOKEN_ENCRYPTION_KEY || process.env.BOT_TOKEN || process.env.ADMIN_PASSCODE;
-  if (raw && raw.length >= 8) {
-    return crypto.createHash('sha256').update(`yuest-token-key:${raw}`).digest();
+function getOrCreatePersistentVaultKey(): Buffer {
+  const dataDir = path.resolve(process.cwd(), 'data');
+  const keyFile = path.resolve(dataDir, '.vault_key');
+  if (!keyFile.startsWith(dataDir + path.sep)) {
+    return EPHEMERAL_KEY;
   }
-  return EPHEMERAL_KEY;
+  try {
+    if (!fs.existsSync(dataDir)) {
+      fs.mkdirSync(dataDir, { recursive: true });
+    }
+    if (fs.existsSync(keyFile)) {
+      const hex = fs.readFileSync(keyFile, 'utf8').trim();
+      if (/^[0-9a-f]{64}$/i.test(hex)) {
+        return Buffer.from(hex, 'hex');
+      }
+    }
+    const generated = crypto.randomBytes(32);
+    fs.writeFileSync(keyFile, generated.toString('hex'), { mode: 0o600 });
+    return generated;
+  } catch {
+    return EPHEMERAL_KEY;
+  }
+}
+
+function getTokenEncryptionKey(): Buffer {
+  const envKey = process.env.TOKEN_ENCRYPTION_KEY;
+  if (envKey && envKey.length >= 8) {
+    return crypto.createHash('sha256').update(`yuest-token-key:${envKey}`).digest();
+  }
+  return getOrCreatePersistentVaultKey();
+}
+
+function getLegacyTokenEncryptionKeys(): Buffer[] {
+  const keys: Buffer[] = [];
+  for (const raw of [process.env.BOT_TOKEN, process.env.ADMIN_PASSCODE]) {
+    if (raw && raw.length >= 8) {
+      keys.push(crypto.createHash('sha256').update(`yuest-token-key:${raw}`).digest());
+    }
+  }
+  return keys;
 }
 
 export function hashPassword(password: string): string {
@@ -83,25 +119,29 @@ export function encryptBotToken(plainToken: string): string {
   return `${iv.toString('hex')}:${tag.toString('hex')}:${encrypted.toString('hex')}`;
 }
 
+function decryptWithKey(cipherText: string, key: Buffer): string | null {
+  const [ivHex, tagHex, dataHex] = cipherText.split(':');
+  if (!ivHex || !tagHex || !dataHex) return null;
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivHex, 'hex'));
+  decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+  const decrypted = Buffer.concat([
+    decipher.update(Buffer.from(dataHex, 'hex')),
+    decipher.final(),
+  ]);
+  return decrypted.toString('utf8');
+}
+
 export function decryptBotToken(cipherText: string): string | null {
-  try {
-    const [ivHex, tagHex, dataHex] = cipherText.split(':');
-    if (!ivHex || !tagHex || !dataHex) return null;
-    const key = getTokenEncryptionKey();
-    const decipher = crypto.createDecipheriv(
-      'aes-256-gcm',
-      key,
-      Buffer.from(ivHex, 'hex')
-    );
-    decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
-    const decrypted = Buffer.concat([
-      decipher.update(Buffer.from(dataHex, 'hex')),
-      decipher.final(),
-    ]);
-    return decrypted.toString('utf8');
-  } catch {
-    return null;
+  const candidates = [getTokenEncryptionKey(), ...getLegacyTokenEncryptionKeys()];
+  for (const key of candidates) {
+    try {
+      const plain = decryptWithKey(cipherText, key);
+      if (plain) return plain;
+    } catch {
+      // try next fallback key
+    }
   }
+  return null;
 }
 
 export function maskBotToken(token: string): string {

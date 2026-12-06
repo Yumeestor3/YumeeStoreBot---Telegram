@@ -149,6 +149,13 @@ interface DashboardPayload {
     status: string;
     sent_at: string;
   }>;
+  runtime?: {
+    mainRunning: boolean;
+    mainUsername: string;
+    mainError: string;
+    activeCloneCount: number;
+  };
+  envBotTokenConfigured?: boolean;
 }
 
 const IMAGE_PRESETS = [
@@ -231,6 +238,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     title: '',
     type: 'channel' as 'channel' | 'supergroup',
   });
+
+  // Permanent Main Bot Token Form
+  const [botTokenInput, setBotTokenInput] = useState('');
+  const [botTokenBusy, setBotTokenBusy] = useState(false);
 
   const showNotice = (msg: string) => {
     setNotice(msg);
@@ -554,6 +565,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               {/* 1. OVERVIEW & TRANSACTION REPORTS */}
               {section === 'overview' && (
                 <div className="space-y-6">
+                  {data.runtime && !data.runtime.mainRunning && (
+                    <div className="bg-[#FDF1F6] border border-[#F3D5E1] rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <p className="text-xs font-bold text-[#9E395E]">
+                          Token Bot Telegram Belum Terpasang Permanen
+                        </p>
+                        <p className="text-xs text-slate-600">
+                          Pasang token dari @BotFather satu kali agar bot langsung online dan tersimpan permanen di database SQLite.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSection('settings')}
+                        className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#C95D84] hover:bg-[#B84D74] text-white whitespace-nowrap"
+                      >
+                        Pasang Token Bot
+                      </button>
+                    </div>
+                  )}
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                     <div className="bg-white border border-[#EDE0E7] rounded-xl p-5 space-y-1">
                       <p className="text-xs text-slate-500">Total Verified Revenue</p>
@@ -2169,6 +2199,86 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     Simpan Pengaturan Bahasa &amp; Gambar
                   </button>
                 </form>
+
+                <div className="bg-white border border-[#EDE0E7] rounded-2xl p-6 space-y-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900">
+                        Token Bot Telegram Permanen (SQLite)
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Tempel token dari @BotFather satu kali. Token dienkripsi AES-256-GCM di server dan tersimpan permanen di SQLite sehingga bot otomatis online saat restart tanpa perlu mengatur file .env.
+                      </p>
+                    </div>
+                    <div className="text-xs font-mono px-3 py-1.5 rounded-lg border border-[#EDE0E7] bg-[#FDF9FB]">
+                      {data.runtime?.mainRunning
+                        ? `Online: @${data.runtime.mainUsername}`
+                        : 'Belum terhubung'}
+                    </div>
+                  </div>
+
+                  {settingsDraft.main_bot_token_masked && (
+                    <div className="text-xs text-slate-600 bg-[#F4F8FC] border border-[#D7E8F8] rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        Token tersimpan permanen:{' '}
+                        <code className="font-mono font-semibold text-slate-900">
+                          {settingsDraft.main_bot_token_masked}
+                        </code>
+                      </span>
+                      <button
+                        type="button"
+                        disabled={botTokenBusy}
+                        onClick={async () => {
+                          setBotTokenBusy(true);
+                          try {
+                            await apiCall('/api/admin/bot-token', 'DELETE');
+                            showNotice('Token tersimpan dihapus.');
+                          } catch (err: any) {
+                            showNotice(err.message);
+                          } finally {
+                            setBotTokenBusy(false);
+                          }
+                        }}
+                        className="px-3 py-1 text-[11px] font-semibold rounded-md bg-white text-rose-700 border border-rose-200 hover:bg-rose-50"
+                      >
+                        Hapus Token Tersimpan
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap gap-3">
+                    <input
+                      type="password"
+                      placeholder="123456789:ABCdefGHIjklMNOpqrsTUVwxyz"
+                      value={botTokenInput}
+                      onChange={(e) => setBotTokenInput(e.target.value)}
+                      className="flex-1 min-w-[260px] text-xs font-mono px-3 py-2 rounded-lg border border-[#E5D5DF] bg-[#FDF9FB]"
+                    />
+                    <button
+                      type="button"
+                      disabled={botTokenBusy || !botTokenInput.trim()}
+                      onClick={async () => {
+                        setBotTokenBusy(true);
+                        try {
+                          const res = await apiCall('/api/admin/bot-token', 'POST', {
+                            token: botTokenInput.trim(),
+                          });
+                          setBotTokenInput('');
+                          showNotice(
+                            `Token @${res.botUsername} disimpan permanen & bot langsung aktif!`
+                          );
+                        } catch (err: any) {
+                          showNotice(err.message);
+                        } finally {
+                          setBotTokenBusy(false);
+                        }
+                      }}
+                      className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#C95D84] hover:bg-[#B84D74] disabled:opacity-50 text-white"
+                    >
+                      {botTokenBusy ? 'Memverifikasi...' : 'Simpan & Aktifkan Bot Permanen'}
+                    </button>
+                  </div>
+                </div>
 
                 <div className="bg-white border border-[#EDE0E7] rounded-2xl p-6 space-y-4">
                   <div>

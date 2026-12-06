@@ -128,7 +128,8 @@ ADMIN_TELEGRAM_ID=id_angka_telegram_anda
 PORT=3000`}
               </pre>
               <p className="text-slate-500">
-                Password Admin Console &amp; enkripsi token Clone Bot dikelola otomatis dan tersimpan permanen di database SQLite (<code className="font-mono">/app/data</code>).
+                Anda juga dapat menanam <code className="font-mono">BOT_TOKEN</code> secara permanen langsung lewat{' '}
+                <strong>Admin Console → Bahasa, QRIS &amp; Gambar</strong> (terenkripsi di SQLite <code className="font-mono">/app/data</code>) tanpa harus menulisnya di <code className="font-mono">.env</code>. Password Admin Console &amp; enkripsi Clone Bot juga dikelola otomatis di <code className="font-mono">/app/data</code>.
               </p>
             </div>
           </div>

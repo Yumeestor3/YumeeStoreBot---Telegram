@@ -10,7 +10,9 @@ import { runBroadcastCycle, startSchedulers, stopSchedulers } from './src/bot/sc
 import { telegrafManager } from './src/bot/telegrafManager.ts';
 import { DEFAULT_IMAGES, getCloneDb, mainDb, StoreDatabase } from './src/db/database.ts';
 import {
+  encryptBotToken,
   hashPassword,
+  maskBotToken,
   signAdminSessionToken,
   verifyAdminSessionToken,
   verifyPassword,
@@ -452,6 +454,7 @@ async function createApp() {
     const { db } = getTargetDb(req.query.cloneId as string | undefined);
     const settings = db.getAllSettings();
     delete settings.admin_password_hash;
+    delete settings.main_bot_token_encrypted;
 
     const clones = mainDb.listClones().map((c) => ({
       id: c.id,
@@ -481,7 +484,48 @@ async function createApp() {
       groupWarns: db.listGroupWarns(),
       broadcastLogs: db.listBroadcastLogs(),
       runtime: telegrafManager.getStatus(),
+      envBotTokenConfigured: Boolean((process.env.BOT_TOKEN || '').trim()),
     });
+  });
+
+  // Permanent Main Bot Token Management (stored encrypted in SQLite)
+  app.post('/api/admin/bot-token', requireAdmin, async (req, res) => {
+    const token = String(req.body?.token || '').trim();
+    const tokenRegex = /^\d{6,15}:[A-Za-z0-9_-]{30,60}$/;
+    if (!tokenRegex.test(token)) {
+      res.status(400).json({
+        error: 'Format token @BotFather tidak valid (contoh: 123456789:ABCdef...).',
+      });
+      return;
+    }
+    const verifiedUsername = await telegrafManager.verifyTelegramToken(token);
+    if (!verifiedUsername) {
+      res.status(400).json({
+        error: 'Token ditolak oleh Telegram API. Periksa kembali token dari @BotFather.',
+      });
+      return;
+    }
+
+    mainDb.setSetting('main_bot_token_encrypted', encryptBotToken(token));
+    mainDb.setSetting('main_bot_token_masked', maskBotToken(token));
+    const started = await telegrafManager.startMainBot(token);
+    res.json({
+      ok: started,
+      botUsername: verifiedUsername,
+      tokenMasked: maskBotToken(token),
+      runtime: telegrafManager.getStatus(),
+    });
+  });
+
+  app.delete('/api/admin/bot-token', requireAdmin, async (_req, res) => {
+    mainDb.setSetting('main_bot_token_encrypted', '');
+    mainDb.setSetting('main_bot_token_masked', '');
+    if ((process.env.BOT_TOKEN || '').trim()) {
+      await telegrafManager.startMainBot();
+    } else {
+      telegrafManager.stopMainBot();
+    }
+    res.json({ ok: true, runtime: telegrafManager.getStatus() });
   });
 
   // Categories CRUD
@@ -799,6 +843,7 @@ async function createApp() {
     }
     const settings = db.getAllSettings();
     delete settings.admin_password_hash;
+    delete settings.main_bot_token_encrypted;
     res.json({ settings });
   });
 
@@ -845,6 +890,7 @@ async function createApp() {
     }
     const settings = mainDb.getAllSettings();
     delete settings.admin_password_hash;
+    delete settings.main_bot_token_encrypted;
     res.json({ group, settings });
   });
 

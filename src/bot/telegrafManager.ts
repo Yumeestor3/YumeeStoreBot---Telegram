@@ -576,13 +576,31 @@ export class TelegrafManager {
     });
   }
 
+  public stopMainBot() {
+    if (this.mainBot) {
+      try {
+        this.mainBot.stop('disconnected');
+      } catch {
+        // ignore
+      }
+      this.mainBot = null;
+    }
+    this.runtimeStatus = {
+      mainRunning: false,
+      mainUsername: this.mainBotUsername,
+      mainError: 'Token bot belum dipasang. Simpan token dari @BotFather di Admin Console.',
+    };
+  }
+
   public async startMainBot(tokenOverride?: string) {
-    const token = (tokenOverride || process.env.BOT_TOKEN || '').trim();
+    const storedEncrypted = mainDb.getSetting('main_bot_token_encrypted', '').trim();
+    const storedDecrypted = storedEncrypted ? decryptBotToken(storedEncrypted) || '' : '';
+    const token = (tokenOverride || process.env.BOT_TOKEN || storedDecrypted || '').trim();
     if (!token) {
       this.runtimeStatus = {
         mainRunning: false,
         mainUsername: this.mainBotUsername,
-        mainError: 'BOT_TOKEN not configured in .env (running in Web Console & Simulator mode)',
+        mainError: 'Token bot belum dipasang. Simpan token permanen di Admin Console atau .env.',
       };
       return false;
     }
